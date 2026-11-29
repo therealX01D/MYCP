@@ -1,86 +1,73 @@
-"""SQLite implementation of the storage interfaces.
-
-One connection for the life of the store, guarded by a lock. Pragmas are set once.
-Fine for a single-user server; the hosted edition swaps in Postgres behind the
-same interface.
-"""
+"""SQLite-backed registry store and compatibility API."""
 
 from __future__ import annotations
 
-import json
-import sqlite3
-import threading
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any
-
-from .base import RecordStore,DBConfig
 from dataclasses import dataclass
-from .scheme import RecordInput,RecordReturn,RecordQuery
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS records (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id     TEXT NOT NULL,
-    collection  TEXT NOT NULL,
-    data        TEXT NOT NULL,
-    created_at  TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_records_user_collection
-    ON records (user_id, collection, id DESC);
-"""
+from pathlib import Path
 
+from .base import DBConfig, RecordStore
+from .database import SQLiteDatabase
+from .domain import RecordCreate, RecordQuery as DomainRecordQuery, RecordRead
+from .repository.sqlite import SQLiteRecordRepository
+from .scheme import RecordInput, RecordQuery, RecordReturn
 
-def _escape_like(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 @dataclass(frozen=True, kw_only=True)
 class SQLiteConfig(DBConfig):
     filepath: Path | str
 
+    def __post_init__(self) -> None:
+        if self.timeout <= 0:
+            raise ValueError("database timeout must be positive")
+        if not str(self.filepath):
+            raise ValueError("database filepath must not be empty")
+
     def connection_summary(self) -> str:
         return f"sqlite:///{self.filepath}"
 
+
 class SQLiteRecordStore(RecordStore):
-    def __init__(self, config:SQLiteConfig):
+    """Synchronous store facade retained for the MCP server and existing callers."""
+
+    def __init__(self, config: SQLiteConfig) -> None:
         self.path = str(config.filepath)
-        # The server may call us from different threads; the lock serialises access.
-        self._conn = sqlite3.connect(self.path, check_same_thread=False, timeout=10)
-        self._lock = threading.Lock()
-        self._conn.execute("PRAGMA journal_mode=WAL")    # persistent, set once
-        self._conn.execute("PRAGMA synchronous=NORMAL")  # safe with WAL, faster
-        self._conn.execute("PRAGMA busy_timeout=10000")
-        self._conn.executescript(SCHEMA)
+        self.database = SQLiteDatabase(config)
+        self.repository = SQLiteRecordRepository(self.database)
 
-    def append(self, obj:RecordInput) -> RecordReturn:
-        created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        with self._lock, self._conn:  # `with conn` commits, or rolls back on error
-            cur = self._conn.execute(
-                "INSERT INTO records (user_id, collection, data, created_at) "
-                "VALUES (?, ?, ?, ?)",
-                (obj.user_id, obj.collection, json.dumps(obj.data), created_at),
+    def append(self, obj: RecordInput) -> RecordReturn:
+        record = self.repository.add(
+            RecordCreate(
+                collection=obj.collection,
+                user_id=obj.user_id,
+                data=obj.data,
             )
-            return RecordReturn(cur.lastrowid, obj.collection, obj.user_id, obj.data, created_at)
+        )
+        return self._to_return(record)
 
-    def query(
-        self,
-        obj:RecordQuery
-    ) -> list[RecordReturn]:
-        sql = "SELECT id, collection, data, user_id, created_at FROM records WHERE user_id = ? AND collection = ?"
-        params: list[Any] = [obj.user_id, obj.collection]
-        if obj.text:
-            sql += " AND data LIKE ? ESCAPE '\\'"
-            params.append(f"%{_escape_like(obj.text)}%")
-        sql += " ORDER BY id DESC LIMIT ?"
-        params.append(max(1, min(obj.limit, 200)))
-        with self._lock:
-            rows = self._conn.execute(sql, params).fetchall()  # fetch inside the lock
-        return [RecordReturn(r[0], r[1], r[3], json.loads(r[2]), r[4]) for r in rows]
+    def query(self, query: RecordQuery) -> list[RecordReturn]:
+        domain_query = DomainRecordQuery(
+            collection=query.collection,
+            user_id=query.user_id,
+            text=query.text if query.text else None,
+            limit=max(1, min(query.limit, 200)),
+        )
+        return [self._to_return(record) for record in self.repository.search(domain_query)]
 
     def close(self) -> None:
-        """Checkpoint the WAL and close. Safe to call more than once."""
-        with self._lock:
-            try:
-                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                self._conn.close()
-            except sqlite3.ProgrammingError:
-                pass  # already closed
+        self.database.close()
+
+    def __enter__(self) -> SQLiteRecordStore:
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
+        self.close()
+
+    @staticmethod
+    def _to_return(record: RecordRead) -> RecordReturn:
+        return RecordReturn(
+            id=record.id,
+            collection=record.collection,
+            user_id=record.user_id,
+            data=record.data,
+            created_at=record.created_at.isoformat(),
+        )
