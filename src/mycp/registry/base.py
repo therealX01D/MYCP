@@ -1,33 +1,22 @@
-"""Public storage contracts and shared database configuration."""
+"""Storage contracts and shared database configuration.
+
+Everything else in MYCP depends on these protocols, never on SQLite directly,
+so the hosted edition can swap in Postgres without touching the server or builder.
+"""
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Protocol
-
-from .scheme import RecordInput, RecordQuery, RecordReturn
 
 
 @dataclass(frozen=True, kw_only=True)
 class DBConfig(ABC):
+    """Abstract base config shared by all databases."""
+
     timeout: float = 10.0
 
     @abstractmethod
     def connection_summary(self) -> str:
         """Return a safe, human-readable description of the database target."""
         raise NotImplementedError
-
-
-class RecordStore(Protocol):
-    def append(self, obj: RecordInput) -> RecordReturn:
-        """Add a record and return its persisted representation."""
-        ...
-
-    def query(self, query: RecordQuery) -> list[RecordReturn]:
-        """Return newest-first records matching a collection and owner."""
-        ...
-
-    def close(self) -> None:
-        """Release resources; repeated calls should be safe."""
-        ...

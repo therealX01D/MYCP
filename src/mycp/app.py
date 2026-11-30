@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.routing import BaseRoute, Mount
-from .builder import get_builder_routes
+
 from .auth import BearerAuthMiddleware
+from .builder import get_builder_routes
 from .config import Settings
-from .registry import RecordStore
+from .registry import RecordRepository
 from .server import build_server
-from contextlib import asynccontextmanager
 
 
-def create_app(settings: Settings, store: RecordStore, *, with_builder: bool = True) -> Starlette:
-    mcp = build_server(store)
+def create_app(
+    settings: Settings, repository: RecordRepository, *, with_builder: bool = True
+) -> Starlette:
+    mcp = build_server(repository)
 
     # DNS-rebinding protection: accept localhost plus anything in MYCP_ALLOWED_HOSTS.
     hosts = ["localhost:*", "127.0.0.1:*", "[::1]:*", *settings.allowed_hosts]
@@ -27,14 +31,15 @@ def create_app(settings: Settings, store: RecordStore, *, with_builder: bool = T
 
     # Start from the MCP app so its lifespan (session manager) keeps running,
     # then attach the builder routes to the same app.
-    mcp = build_server(store)
-    mcp_asgi = mcp.streamable_http_app(host=settings.host,transport_security=security)
+    mcp_asgi = mcp.streamable_http_app(host=settings.host, transport_security=security)
 
     routes: list[BaseRoute] = []
+
     @asynccontextmanager
     async def lifespan(app: Starlette):
         async with mcp.session_manager.run():
             yield
+
     # 1. Inject builder routes first so catch-all mounts don't swallow /healthz
     if with_builder:
         routes.extend(get_builder_routes())

@@ -3,7 +3,6 @@
 import socket
 import threading
 import time
-from dataclasses import replace
 
 import httpx
 import pytest
@@ -13,7 +12,7 @@ from mcp.client.streamable_http import create_mcp_http_client, streamable_http_c
 
 from mycp.app import create_app
 from mycp.config import Settings
-from mycp.registry import SQLiteRecordStore,SQLiteConfig
+from mycp.registry import SQLiteConfig, SQLiteDatabase, SQLiteRecordRepository
 
 TOKEN = "test-token"
 
@@ -28,8 +27,9 @@ def _free_port() -> int:
 def base_url(tmp_path):
     port = _free_port()
     settings = Settings(db_path=tmp_path / "e2e.db", port=port, token=TOKEN)
-    store = SQLiteRecordStore(SQLiteConfig(filepath=settings.db_path))
-    app = create_app(settings, store)
+    database = SQLiteDatabase(SQLiteConfig(filepath=settings.db_path))
+    repository = SQLiteRecordRepository(database)
+    app = create_app(settings, repository)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -40,7 +40,7 @@ def base_url(tmp_path):
     yield f"http://127.0.0.1:{port}"
     server.should_exit = True
     thread.join(timeout=5)
-    store.close()
+    database.close()
 
 
 def _client(base_url: str, token: str = TOKEN) -> Client:
