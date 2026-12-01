@@ -24,7 +24,7 @@ def _load_dotenv(path: Path = Path(".env")) -> None:
 class Settings:
     db_path: Path
     host: str = "127.0.0.1"
-    port: int = 8080
+    port: int = 8081
     token: str = ""
     allowed_hosts: list[str] = field(default_factory=list)
 
@@ -41,7 +41,7 @@ class Settings:
         return cls(
             db_path=db_path,
             host=os.environ.get("MYCP_HOST") or "127.0.0.1",
-            port=int(os.environ.get("MYCP_PORT") or 8080),
+            port=int(os.environ.get("MYCP_PORT") or 8081),
             token=os.environ.get("MYCP_TOKEN") or _load_or_create_token(db_path.parent),
             allowed_hosts=extra_hosts,
         )
