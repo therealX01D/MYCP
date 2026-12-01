@@ -1,4 +1,19 @@
-from .base import RecordInput,RecordReturn,RecordQuery,RecordStore
-from .sqlite import SQLiteRecordStore,SQLiteConfig
+"""Public registry API: configuration, connection, and record repository."""
 
-__all__ = ["RecordInput","RecordReturn","RecordQuery","RecordStore","SQLiteRecordStore","SQLiteConfig"]
+from .base import DBConfig
+from .database import SQLiteDatabase
+from .domain import RecordCreate, RecordQuery, RecordRead, RecordUpdate
+from .repository import RecordRepository, SQLiteRecordRepository
+from .sqlite import SQLiteConfig
+
+__all__ = [
+    "DBConfig",
+    "RecordCreate",
+    "RecordQuery",
+    "RecordRead",
+    "RecordRepository",
+    "RecordUpdate",
+    "SQLiteConfig",
+    "SQLiteDatabase",
+    "SQLiteRecordRepository",
+]
